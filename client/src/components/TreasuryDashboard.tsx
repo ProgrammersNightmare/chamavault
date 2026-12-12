@@ -11,6 +11,7 @@ import {
   Wallet,
   HandCoins,
   BookOpen,
+  Download,
 } from 'lucide-react';
 import { treasuryApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -21,6 +22,7 @@ import type {
   TreasurySummary,
   UserProfile,
 } from '../types/treasury';
+import { exportLedgerEntriesCsv, exportMembersStatementCsv } from '../utils/csvExport';
 
 function formatKes(amount: number): string {
   return `KES ${amount.toLocaleString('en-KE')}`;
@@ -52,6 +54,7 @@ export function TreasuryDashboard() {
   const [submittingLoan, setSubmittingLoan] = useState<boolean>(false);
 
   const canManageTreasury = user?.role === 'TREASURER' || user?.role === 'CHAIR';
+  const activeChamaCode = chama?.code || summary?.chama?.code || 'CHAMA';
 
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
@@ -189,7 +192,7 @@ export function TreasuryDashboard() {
                   {chama?.name || 'ChamaVault Treasury'}
                 </h1>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700">
-                  {chama?.code || 'CHAMA'}
+                  {activeChamaCode}
                 </span>
               </div>
               <p className="text-xs text-slate-600 truncate">
@@ -602,6 +605,16 @@ export function TreasuryDashboard() {
                 <option value="PENALTY">Penalties</option>
                 <option value="EXPENSE">Expenses</option>
               </select>
+
+              <button
+                type="button"
+                onClick={() => exportLedgerEntriesCsv(entries, activeChamaCode)}
+                disabled={entries.length === 0}
+                className="px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5 text-[#0B6B3A]" />
+                <span>Export CSV</span>
+              </button>
             </div>
           </div>
 
@@ -655,9 +668,20 @@ export function TreasuryDashboard() {
         </section>
 
         <section className="bg-white border border-slate-300 rounded-md p-5">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200 gap-3">
             <h2 className="text-sm font-bold text-slate-900">Chama Members &amp; Contribution Balances</h2>
-            <span className="text-xs text-slate-600 tabular-nums">{members.length} members</span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-600 tabular-nums">{members.length} members</span>
+              <button
+                type="button"
+                onClick={() => exportMembersStatementCsv(members, loans, activeChamaCode)}
+                disabled={members.length === 0}
+                className="px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-800 inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5 text-[#0B6B3A]" />
+                <span>Export CSV</span>
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto mt-3">
