@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db } from '../db/database.js';
 import { requireAuth, requireRole, AuthenticatedRequest } from '../middleware/auth.js';
@@ -16,6 +17,18 @@ const decisionSchema = z.object({
   reference_code: z.string().min(2).max(60).optional(),
 });
 
+const createMemberSchema = z.object({
+  full_name: z.string().min(2).max(120),
+  email: z.string().email(),
+  phone: z.string().min(7).max(25),
+  password: z.string().min(8).max(128),
+  role: z.enum(['CHAIR', 'TREASURER', 'MEMBER']).optional().default('MEMBER'),
+});
+
+const updateMemberStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'SUSPENDED']),
+});
+
 loanAndMemberRouter.get('/members', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const { chamaId } = req.user!;
   const members = db
@@ -28,6 +41,84 @@ loanAndMemberRouter.get('/members', requireAuth, (req: AuthenticatedRequest, res
     .all(chamaId);
 
   res.json({ members });
+});
+
+loanAndMemberRouter.post('/members', requireAuth, requireRole('CHAIR', 'TREASURER'), (req: AuthenticatedRequest, res: Response) => {
+  const parsed = createMemberSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid member payload.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const { chamaId } = req.user!;
+  const normalizedEmail = parsed.data.email.trim().toLowerCase();
+
+  const existing = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(normalizedEmail) as { id: number } | undefined;
+  if (existing) {
+    res.status(409).json({ error: 'A member account with that email already exists.' });
+    return;
+  }
+
+  const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
+  const insertRes = db
+    .prepare(
+      `INSERT INTO users (chama_id, full_name, email, phone, password_hash, role, member_balance, status)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 'ACTIVE')`
+    )
+    .run(
+      chamaId,
+      parsed.data.full_name.trim(),
+      normalizedEmail,
+      parsed.data.phone.trim(),
+      passwordHash,
+      parsed.data.role
+    );
+
+  const created = db
+    .prepare(
+      `SELECT id, chama_id, full_name, email, phone, role, member_balance, status, created_at
+       FROM users WHERE id = ?`
+    )
+    .get(Number(insertRes.lastInsertRowid));
+
+  res.status(201).json({ member: created });
+});
+
+loanAndMemberRouter.patch('/members/:id/status', requireAuth, requireRole('CHAIR', 'TREASURER'), (req: AuthenticatedRequest, res: Response) => {
+  const memberId = Number(req.params.id);
+  if (!Number.isInteger(memberId) || memberId <= 0) {
+    res.status(400).json({ error: 'Invalid member ID.' });
+    return;
+  }
+
+  const parsed = updateMemberStatusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Status must be ACTIVE or SUSPENDED.' });
+    return;
+  }
+
+  const { chamaId, userId } = req.user!;
+  if (memberId === userId && parsed.data.status === 'SUSPENDED') {
+    res.status(400).json({ error: 'You cannot suspend your own active leadership account.' });
+    return;
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE id = ? AND chama_id = ?').get(memberId, chamaId) as { id: number } | undefined;
+  if (!existing) {
+    res.status(404).json({ error: 'Member not found in this Chama.' });
+    return;
+  }
+
+  db.prepare('UPDATE users SET status = ? WHERE id = ? AND chama_id = ?').run(parsed.data.status, memberId, chamaId);
+
+  const updated = db
+    .prepare(
+      `SELECT id, chama_id, full_name, email, phone, role, member_balance, status, created_at
+       FROM users WHERE id = ?`
+    )
+    .get(memberId);
+
+  res.json({ member: updated });
 });
 
 loanAndMemberRouter.get('/loans', requireAuth, (req: AuthenticatedRequest, res: Response) => {

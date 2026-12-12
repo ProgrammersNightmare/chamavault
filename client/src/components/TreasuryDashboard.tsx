@@ -12,6 +12,7 @@ import {
   HandCoins,
   BookOpen,
   Download,
+  UserPlus,
 } from 'lucide-react';
 import { treasuryApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -21,6 +22,7 @@ import type {
   LoanRecord,
   TreasurySummary,
   UserProfile,
+  UserRole,
 } from '../types/treasury';
 import { exportLedgerEntriesCsv, exportMembersStatementCsv } from '../utils/csvExport';
 
@@ -53,6 +55,13 @@ export function TreasuryDashboard() {
   const [loanApplicantId, setLoanApplicantId] = useState<string>('');
   const [submittingLoan, setSubmittingLoan] = useState<boolean>(false);
 
+  const [newMemberName, setNewMemberName] = useState<string>('');
+  const [newMemberEmail, setNewMemberEmail] = useState<string>('');
+  const [newMemberPhone, setNewMemberPhone] = useState<string>('');
+  const [newMemberPassword, setNewMemberPassword] = useState<string>('MemberPass123!');
+  const [newMemberRole, setNewMemberRole] = useState<UserRole>('MEMBER');
+  const [creatingMember, setCreatingMember] = useState<boolean>(false);
+
   const canManageTreasury = user?.role === 'TREASURER' || user?.role === 'CHAIR';
   const activeChamaCode = chama?.code || summary?.chama?.code || 'CHAMA';
 
@@ -84,6 +93,7 @@ export function TreasuryDashboard() {
   }, [loadDashboardData]);
 
   const approvedLoans = useMemo(() => loans.filter((l) => l.status === 'APPROVED'), [loans]);
+  const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
 
   const handleCreateLedgerEntry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,6 +179,54 @@ export function TreasuryDashboard() {
       setBanner({
         type: 'error',
         text: err instanceof Error ? err.message : 'Could not process loan decision.',
+      });
+    }
+  };
+
+  const handleCreateMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setCreatingMember(true);
+
+    try {
+      await treasuryApi.createMember({
+        full_name: newMemberName.trim(),
+        email: newMemberEmail.trim(),
+        phone: newMemberPhone.trim(),
+        password: newMemberPassword,
+        role: newMemberRole,
+      });
+
+      setNewMemberName('');
+      setNewMemberEmail('');
+      setNewMemberPhone('');
+      setNewMemberRole('MEMBER');
+      setBanner({ type: 'success', text: 'New Chama member account enrolled.' });
+      await loadDashboardData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to enroll member.',
+      });
+    } finally {
+      setCreatingMember(false);
+    }
+  };
+
+  const handleToggleMemberStatus = async (member: UserProfile) => {
+    setBanner(null);
+    const nextStatus = member.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    try {
+      await treasuryApi.updateMemberStatus(member.id, nextStatus);
+      setBanner({
+        type: 'success',
+        text: `${member.full_name} set to ${nextStatus}.`,
+      });
+      await loadDashboardData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update member status.',
       });
     }
   };
@@ -431,7 +489,7 @@ export function TreasuryDashboard() {
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
                   >
                     <option value="">Myself ({user?.full_name})</option>
-                    {members.map((m) => (
+                    {activeMembers.map((m) => (
                       <option key={m.id} value={String(m.id)}>
                         {m.full_name}
                       </option>
@@ -667,7 +725,7 @@ export function TreasuryDashboard() {
           </div>
         </section>
 
-        <section className="bg-white border border-slate-300 rounded-md p-5">
+        <section className="bg-white border border-slate-300 rounded-md p-5 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200 gap-3">
             <h2 className="text-sm font-bold text-slate-900">Chama Members &amp; Contribution Balances</h2>
             <div className="flex items-center gap-3">
@@ -684,7 +742,67 @@ export function TreasuryDashboard() {
             </div>
           </div>
 
-          <div className="overflow-x-auto mt-3">
+          {canManageTreasury && (
+            <form onSubmit={handleCreateMember} className="p-4 rounded bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                <UserPlus className="w-4 h-4 text-[#0B6B3A]" />
+                <span>Enroll New Member</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="Full Name"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900"
+                />
+                <input
+                  type="email"
+                  required
+                  value={newMemberEmail}
+                  onChange={(e) => setNewMemberEmail(e.target.value)}
+                  placeholder="member@chamavault.local"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900"
+                />
+                <input
+                  type="text"
+                  required
+                  value={newMemberPhone}
+                  onChange={(e) => setNewMemberPhone(e.target.value)}
+                  placeholder="+254712000199"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900"
+                />
+                <input
+                  type="password"
+                  minLength={8}
+                  required
+                  value={newMemberPassword}
+                  onChange={(e) => setNewMemberPassword(e.target.value)}
+                  placeholder="Password (min 8 chars)"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900"
+                />
+                <select
+                  value={newMemberRole}
+                  onChange={(e) => setNewMemberRole(e.target.value as UserRole)}
+                  className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 font-medium"
+                >
+                  <option value="MEMBER">MEMBER</option>
+                  <option value="TREASURER">TREASURER</option>
+                  <option value="CHAIR">CHAIR</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={creatingMember}
+                className="px-4 py-1.5 rounded bg-[#0B6B3A] hover:bg-[#08522c] disabled:opacity-60 text-white text-xs font-semibold"
+              >
+                {creatingMember ? 'Enrolling...' : 'Add Member to Chama'}
+              </button>
+            </form>
+          )}
+
+          <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-300 bg-slate-50 text-slate-700 font-semibold">
@@ -693,6 +811,7 @@ export function TreasuryDashboard() {
                   <th className="py-2.5 px-3">Phone</th>
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3 text-right">Cumulative Contributions</th>
+                  {canManageTreasury && <th className="py-2.5 px-3 text-right">Governance</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 tabular-nums">
@@ -707,6 +826,22 @@ export function TreasuryDashboard() {
                     <td className="py-2.5 px-3 text-slate-600">{m.phone}</td>
                     <td className="py-2.5 px-3 text-slate-700">{m.status}</td>
                     <td className="py-2.5 px-3 text-right font-bold text-slate-900">{formatKes(m.member_balance)}</td>
+                    {canManageTreasury && (
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          disabled={m.id === user?.id && m.status === 'ACTIVE'}
+                          onClick={() => void handleToggleMemberStatus(m)}
+                          className={`px-2.5 py-1 rounded border text-[11px] font-semibold disabled:opacity-40 ${
+                            m.status === 'ACTIVE'
+                              ? 'border-red-300 bg-red-50 hover:bg-red-100 text-red-800'
+                              : 'border-[#0B6B3A] bg-[#ecfdf3] hover:bg-emerald-100 text-[#08522c]'
+                          }`}
+                        >
+                          {m.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

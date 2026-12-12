@@ -1,4 +1,4 @@
-import type { ChamaInfo, LedgerEntry, LoanRecord, TreasurySummary, UserProfile } from '../types/treasury';
+import type { ChamaInfo, LedgerEntry, LoanRecord, TreasurySummary, UserProfile, UserRole } from '../types/treasury';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 const TOKEN_KEY = 'chamavault_jwt_token';
@@ -87,6 +87,24 @@ export const treasuryApi = {
   },
   getMembers() {
     return apiRequest<{ members: UserProfile[] }>('/members');
+  },
+  createMember(payload: {
+    full_name: string;
+    email: string;
+    phone: string;
+    password: string;
+    role?: UserRole;
+  }) {
+    return apiRequest<{ member: UserProfile }>('/members', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  updateMemberStatus(memberId: number, status: 'ACTIVE' | 'SUSPENDED') {
+    return apiRequest<{ member: UserProfile }>(`/members/${memberId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
   },
   getLoans() {
     return apiRequest<{ loans: LoanRecord[] }>('/loans');
