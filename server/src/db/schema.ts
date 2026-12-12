@@ -24,19 +24,6 @@ export function initializeSchema(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
-    CREATE TABLE IF NOT EXISTS ledger_entries (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      chama_id INTEGER NOT NULL REFERENCES chamas(id) ON DELETE CASCADE,
-      member_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-      recorded_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-      entry_type TEXT NOT NULL CHECK (entry_type IN ('CONTRIBUTION', 'LOAN_DISBURSEMENT', 'LOAN_REPAYMENT', 'PENALTY', 'EXPENSE')),
-      direction TEXT NOT NULL CHECK (direction IN ('INFLOW', 'OUTFLOW')),
-      amount INTEGER NOT NULL CHECK (amount > 0),
-      reference_code TEXT NOT NULL,
-      notes TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
     CREATE TABLE IF NOT EXISTS loans (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chama_id INTEGER NOT NULL REFERENCES chamas(id) ON DELETE CASCADE,
@@ -52,8 +39,23 @@ export function initializeSchema(): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS ledger_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chama_id INTEGER NOT NULL REFERENCES chamas(id) ON DELETE CASCADE,
+      member_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      loan_id INTEGER REFERENCES loans(id) ON DELETE SET NULL,
+      recorded_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      entry_type TEXT NOT NULL CHECK (entry_type IN ('CONTRIBUTION', 'LOAN_DISBURSEMENT', 'LOAN_REPAYMENT', 'PENALTY', 'EXPENSE')),
+      direction TEXT NOT NULL CHECK (direction IN ('INFLOW', 'OUTFLOW')),
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      reference_code TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_users_chama ON users(chama_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_chama_created ON ledger_entries(chama_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ledger_loan ON ledger_entries(loan_id);
     CREATE INDEX IF NOT EXISTS idx_loans_chama_status ON loans(chama_id, status);
   `);
 }

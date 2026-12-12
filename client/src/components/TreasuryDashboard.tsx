@@ -13,6 +13,7 @@ import {
   BookOpen,
   Download,
   UserPlus,
+  Receipt,
 } from 'lucide-react';
 import { treasuryApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -38,6 +39,7 @@ export function TreasuryDashboard() {
   const [members, setMembers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [selectedLoanIdForHistory, setSelectedLoanIdForHistory] = useState<number | null>(null);
 
   const [entryTypeFilter, setEntryTypeFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -94,6 +96,18 @@ export function TreasuryDashboard() {
 
   const approvedLoans = useMemo(() => loans.filter((l) => l.status === 'APPROVED'), [loans]);
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
+
+  const inspectedLoan = useMemo(
+    () => loans.find((l) => l.id === selectedLoanIdForHistory) || null,
+    [loans, selectedLoanIdForHistory]
+  );
+
+  const inspectedLoanRepayments = useMemo(() => {
+    if (!inspectedLoan) return [];
+    return entries.filter(
+      (e) => e.entry_type === 'LOAN_REPAYMENT' && e.loan_id === inspectedLoan.id
+    );
+  }, [entries, inspectedLoan]);
 
   const handleCreateLedgerEntry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -544,13 +558,13 @@ export function TreasuryDashboard() {
           </div>
         </section>
 
-        <section className="bg-white border border-slate-300 rounded-md p-5">
+        <section className="bg-white border border-slate-300 rounded-md p-5 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <h2 className="text-sm font-bold text-slate-900">Loan Facilities &amp; Approvals</h2>
             <span className="text-xs text-slate-600 tabular-nums">{loans.length} records</span>
           </div>
 
-          <div className="overflow-x-auto mt-3">
+          <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-300 bg-slate-50 text-slate-700 font-semibold">
@@ -562,14 +576,16 @@ export function TreasuryDashboard() {
                   <th className="py-2.5 px-3 text-right">Repaid</th>
                   <th className="py-2.5 px-3 text-right">Balance</th>
                   <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-3 text-right">History</th>
                   {canManageTreasury && <th className="py-2.5 px-3 text-right">Decision</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 tabular-nums">
                 {loans.map((loan) => {
                   const balance = Math.max(0, loan.total_repayable - loan.amount_repaid);
+                  const isSelected = selectedLoanIdForHistory === loan.id;
                   return (
-                    <tr key={loan.id} className="hover:bg-slate-50">
+                    <tr key={loan.id} className={isSelected ? 'bg-[#ecfdf3]/50' : 'hover:bg-slate-50'}>
                       <td className="py-2.5 px-3 font-semibold">#{loan.id}</td>
                       <td className="py-2.5 px-3 font-medium text-slate-900">{loan.member_name}</td>
                       <td className="py-2.5 px-3 text-slate-600">{loan.purpose}</td>
@@ -593,6 +609,16 @@ export function TreasuryDashboard() {
                         >
                           {loan.status}
                         </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLoanIdForHistory(isSelected ? null : loan.id)}
+                          className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold inline-flex items-center gap-1"
+                        >
+                          <Receipt className="w-3 h-3 text-[#0B6B3A]" />
+                          <span>{isSelected ? 'Hide' : 'Repayments'}</span>
+                        </button>
                       </td>
                       {canManageTreasury && (
                         <td className="py-2.5 px-3 text-right">
@@ -625,7 +651,7 @@ export function TreasuryDashboard() {
                 })}
                 {loans.length === 0 && (
                   <tr>
-                    <td colSpan={canManageTreasury ? 9 : 8} className="py-6 text-center text-slate-500">
+                    <td colSpan={canManageTreasury ? 10 : 9} className="py-6 text-center text-slate-500">
                       No loan records found.
                     </td>
                   </tr>
@@ -633,6 +659,65 @@ export function TreasuryDashboard() {
               </tbody>
             </table>
           </div>
+
+          {inspectedLoan && (() => {
+            const remainingBalance = Math.max(0, inspectedLoan.total_repayable - inspectedLoan.amount_repaid);
+            const threeMonthInstallment = remainingBalance > 0 ? Math.ceil(remainingBalance / 3) : 0;
+            const sixMonthInstallment = remainingBalance > 0 ? Math.ceil(remainingBalance / 6) : 0;
+
+            return (
+              <div className="p-4 rounded bg-slate-50 border border-slate-300 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-900">
+                      Loan #{inspectedLoan.id} Repayment Log — {inspectedLoan.member_name}
+                    </h3>
+                    <p className="text-[11px] text-slate-600 tabular-nums">
+                      Remaining Balance: <strong className="text-slate-900">{formatKes(remainingBalance)}</strong> ·
+                      Illustrative Split: <strong>{formatKes(threeMonthInstallment)}/mo</strong> (3 mos) or{' '}
+                      <strong>{formatKes(sixMonthInstallment)}/mo</strong> (6 mos)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLoanIdForHistory(null)}
+                    className="text-xs font-semibold text-slate-700 underline"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {inspectedLoanRepayments.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs bg-white border border-slate-200">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 font-semibold">
+                          <th className="py-2 px-3">Ref Code</th>
+                          <th className="py-2 px-3">Notes</th>
+                          <th className="py-2 px-3">Recorded By</th>
+                          <th className="py-2 px-3 text-right">Amount Repaid</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 tabular-nums">
+                        {inspectedLoanRepayments.map((rp) => (
+                          <tr key={rp.id}>
+                            <td className="py-2 px-3 font-mono font-semibold">{rp.reference_code}</td>
+                            <td className="py-2 px-3 text-slate-600">{rp.notes || '—'}</td>
+                            <td className="py-2 px-3 text-slate-600">{rp.recorded_by_name || 'System'}</td>
+                            <td className="py-2 px-3 text-right font-bold text-[#0B6B3A]">
+                              +{formatKes(rp.amount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">No repayment entries recorded for Loan #{inspectedLoan.id} yet.</p>
+                )}
+              </div>
+            );
+          })()}
         </section>
 
         <section className="bg-white border border-slate-300 rounded-md p-5">

@@ -44,6 +44,7 @@ export interface LedgerEntry {
   id: number;
   chama_id: number;
   member_id: number | null;
+  loan_id?: number | null;
   recorded_by: number;
   entry_type: LedgerEntryType;
   direction: 'INFLOW' | 'OUTFLOW';

@@ -38,25 +38,27 @@ export function seedDatabase(): void {
     );
 
     const insertLedger = db.prepare(`
-      INSERT INTO ledger_entries (chama_id, member_id, recorded_by, entry_type, direction, amount, reference_code, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ledger_entries (chama_id, member_id, loan_id, recorded_by, entry_type, direction, amount, reference_code, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    insertLedger.run(chamaId, chairId, treasurerId, 'CONTRIBUTION', 'INFLOW', 25000, 'MPESA-Q1-881', 'Initial & Q1 contributions');
-    insertLedger.run(chamaId, treasurerId, treasurerId, 'CONTRIBUTION', 'INFLOW', 30000, 'MPESA-Q1-882', 'Initial & Q1 contributions');
-    insertLedger.run(chamaId, memberOneId, treasurerId, 'CONTRIBUTION', 'INFLOW', 20000, 'MPESA-Q1-883', 'Initial & Q1 contributions');
-    insertLedger.run(chamaId, memberTwoId, treasurerId, 'CONTRIBUTION', 'INFLOW', 15000, 'MPESA-Q1-884', 'Initial & Q1 contributions');
+    insertLedger.run(chamaId, chairId, null, treasurerId, 'CONTRIBUTION', 'INFLOW', 25000, 'MPESA-Q1-881', 'Initial & Q1 contributions');
+    insertLedger.run(chamaId, treasurerId, null, treasurerId, 'CONTRIBUTION', 'INFLOW', 30000, 'MPESA-Q1-882', 'Initial & Q1 contributions');
+    insertLedger.run(chamaId, memberOneId, null, treasurerId, 'CONTRIBUTION', 'INFLOW', 20000, 'MPESA-Q1-883', 'Initial & Q1 contributions');
+    insertLedger.run(chamaId, memberTwoId, null, treasurerId, 'CONTRIBUTION', 'INFLOW', 15000, 'MPESA-Q1-884', 'Initial & Q1 contributions');
 
     const insertLoan = db.prepare(`
       INSERT INTO loans (chama_id, member_id, principal_amount, interest_amount, total_repayable, amount_repaid, status, purpose, approved_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    insertLoan.run(chamaId, memberOneId, 15000, 1500, 16500, 5000, 'APPROVED', 'Dairy feed & mineral restock', chairId);
+    const loanIdOne = Number(
+      insertLoan.run(chamaId, memberOneId, 15000, 1500, 16500, 5000, 'APPROVED', 'Dairy feed & mineral restock', chairId).lastInsertRowid
+    );
     insertLoan.run(chamaId, memberTwoId, 10000, 1000, 11000, 0, 'PENDING', 'Short-term working capital', null);
 
-    insertLedger.run(chamaId, memberOneId, treasurerId, 'LOAN_DISBURSEMENT', 'OUTFLOW', 15000, 'TXN-LN-401', 'Disbursed approved loan #1');
-    insertLedger.run(chamaId, memberOneId, treasurerId, 'LOAN_REPAYMENT', 'INFLOW', 5000, 'MPESA-RP-901', 'First installment repayment on loan #1');
+    insertLedger.run(chamaId, memberOneId, loanIdOne, treasurerId, 'LOAN_DISBURSEMENT', 'OUTFLOW', 15000, 'TXN-LN-401', 'Disbursed approved loan #1');
+    insertLedger.run(chamaId, memberOneId, loanIdOne, treasurerId, 'LOAN_REPAYMENT', 'INFLOW', 5000, 'MPESA-RP-901', 'First installment repayment on loan #1');
 
     db.exec('COMMIT');
   } catch (err) {

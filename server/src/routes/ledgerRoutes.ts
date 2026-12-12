@@ -84,6 +84,7 @@ ledgerRouter.get('/entries', requireAuth, (req: AuthenticatedRequest, res: Respo
       le.id,
       le.chama_id,
       le.member_id,
+      le.loan_id,
       le.recorded_by,
       le.entry_type,
       le.direction,
@@ -157,6 +158,7 @@ ledgerRouter.post('/entries', requireAuth, requireRole('TREASURER', 'CHAIR'), (r
       db.prepare('UPDATE users SET member_balance = member_balance + ? WHERE id = ? AND chama_id = ?').run(amount, member_id, chamaId);
     }
 
+    let linkedLoanId: number | null = null;
     if (entry_type === 'LOAN_REPAYMENT') {
       if (!loan_id) {
         db.exec('ROLLBACK');
@@ -197,14 +199,16 @@ ledgerRouter.post('/entries', requireAuth, requireRole('TREASURER', 'CHAIR'), (r
          SET amount_repaid = ?, status = ?, updated_at = datetime('now')
          WHERE id = ? AND chama_id = ?`
       ).run(nextRepaid, nextStatus, loan.id, chamaId);
+
+      linkedLoanId = loan.id;
     }
 
     const insertRes = db
       .prepare(
-        `INSERT INTO ledger_entries (chama_id, member_id, recorded_by, entry_type, direction, amount, reference_code, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO ledger_entries (chama_id, member_id, loan_id, recorded_by, entry_type, direction, amount, reference_code, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(chamaId, member_id ?? null, userId, entry_type, direction, amount, reference_code.trim().toUpperCase(), notes.trim());
+      .run(chamaId, member_id ?? null, linkedLoanId, userId, entry_type, direction, amount, reference_code.trim().toUpperCase(), notes.trim());
 
     db.exec('COMMIT');
 
