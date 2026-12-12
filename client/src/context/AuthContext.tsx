@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { authApi, getStoredToken, setStoredToken } from '../api/client';
-import { ChamaInfo, UserProfile } from '../types/treasury';
+import type { ChamaInfo, UserProfile } from '../types/treasury';
 
 interface AuthContextValue {
   user: UserProfile | null;

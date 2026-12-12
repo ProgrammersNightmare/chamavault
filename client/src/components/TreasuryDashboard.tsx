@@ -14,7 +14,13 @@ import {
 } from 'lucide-react';
 import { treasuryApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { LedgerEntry, LedgerEntryType, LoanRecord, TreasurySummary, UserProfile } from '../types/treasury';
+import type {
+  LedgerEntry,
+  LedgerEntryType,
+  LoanRecord,
+  TreasurySummary,
+  UserProfile,
+} from '../types/treasury';
 
 function formatKes(amount: number): string {
   return `KES ${amount.toLocaleString('en-KE')}`;
@@ -29,11 +35,9 @@ export function TreasuryDashboard() {
   const [loading, setLoading] = useState<boolean>(true);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Filters for ledger
   const [entryTypeFilter, setEntryTypeFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Ledger form state (TREASURER / CHAIR)
   const [entryType, setEntryType] = useState<LedgerEntryType>('CONTRIBUTION');
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [selectedLoanId, setSelectedLoanId] = useState<string>('');
@@ -42,7 +46,6 @@ export function TreasuryDashboard() {
   const [entryNotes, setEntryNotes] = useState<string>('');
   const [postingEntry, setPostingEntry] = useState<boolean>(false);
 
-  // Loan request form state
   const [loanPrincipal, setLoanPrincipal] = useState<string>('');
   const [loanPurpose, setLoanPurpose] = useState<string>('');
   const [loanApplicantId, setLoanApplicantId] = useState<string>('');
@@ -174,7 +177,6 @@ export function TreasuryDashboard() {
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900">
-      {/* Top Bar */}
       <header className="bg-white border-b border-slate-300">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -234,7 +236,6 @@ export function TreasuryDashboard() {
           </div>
         )}
 
-        {/* KPI Strip */}
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-300 rounded-md p-4">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
@@ -289,9 +290,7 @@ export function TreasuryDashboard() {
           </div>
         </section>
 
-        {/* Action Forms Row */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Post Ledger Entry (Treasurer / Chair) or Policy Notice (Member) */}
           <div className="bg-white border border-slate-300 rounded-md p-5">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
               <PlusCircle className="w-4 h-4 text-[#0B6B3A]" />
@@ -413,7 +412,6 @@ export function TreasuryDashboard() {
             )}
           </div>
 
-          {/* Request Member Loan */}
           <div className="bg-white border border-slate-300 rounded-md p-5">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
               <HandCoins className="w-4 h-4 text-[#0B6B3A]" />
@@ -485,7 +483,6 @@ export function TreasuryDashboard() {
           </div>
         </section>
 
-        {/* Loans Table */}
         <section className="bg-white border border-slate-300 rounded-md p-5">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <h2 className="text-sm font-bold text-slate-900">Loan Facilities &amp; Approvals</h2>
@@ -577,7 +574,6 @@ export function TreasuryDashboard() {
           </div>
         </section>
 
-        {/* Immutable Treasury Ledger Table */}
         <section className="bg-white border border-slate-300 rounded-md p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
             <h2 className="text-sm font-bold text-slate-900">Treasury Ledger Entries</h2>
@@ -658,7 +654,6 @@ export function TreasuryDashboard() {
           </div>
         </section>
 
-        {/* Members Directory */}
         <section className="bg-white border border-slate-300 rounded-md p-5">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <h2 className="text-sm font-bold text-slate-900">Chama Members &amp; Contribution Balances</h2>

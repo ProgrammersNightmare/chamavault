@@ -1,4 +1,4 @@
-import { ChamaInfo, LedgerEntry, LoanRecord, TreasurySummary, UserProfile } from '../types/treasury';
+import type { ChamaInfo, LedgerEntry, LoanRecord, TreasurySummary, UserProfile } from '../types/treasury';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 const TOKEN_KEY = 'chamavault_jwt_token';
