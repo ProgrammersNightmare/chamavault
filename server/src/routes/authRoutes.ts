@@ -47,7 +47,7 @@ authRouter.post('/login', (req: Request, res: Response) => {
   }
 
   const email = parsed.data.email.trim().toLowerCase();
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(email) as UserRecord | undefined;
+  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(email) as unknown as UserRecord | undefined;
 
   if (!user || !bcrypt.compareSync(parsed.data.password, user.password_hash)) {
     res.status(401).json({ error: 'Invalid credentials.' });
@@ -56,7 +56,7 @@ authRouter.post('/login', (req: Request, res: Response) => {
 
   const membership = db
     .prepare('SELECT chama_id, role, member_balance, status FROM chama_memberships WHERE user_id = ? AND chama_id = ?')
-    .get(user.id, user.chama_id) as
+    .get(user.id, user.chama_id) as unknown as
     | { chama_id: number; role: 'CHAIR' | 'TREASURER' | 'MEMBER'; member_balance: number; status: 'ACTIVE' | 'SUSPENDED' }
     | undefined;
 
@@ -72,9 +72,15 @@ authRouter.post('/login', (req: Request, res: Response) => {
 
   const chama = db
     .prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE id = ?')
-    .get(activeChamaId) as ChamaRecord;
+    .get(activeChamaId) as unknown as ChamaRecord;
 
-  const token = signToken({ userId: user.id, chamaId: activeChamaId, role: activeRole });
+  const token = signToken({
+    userId: user.id,
+    chamaId: activeChamaId,
+    role: activeRole,
+    fullName: user.full_name,
+    email: user.email,
+  });
 
   res.json({
     token,
@@ -102,15 +108,19 @@ authRouter.post('/register', (req: Request, res: Response) => {
   const code = parsed.data.chama_code.trim().toUpperCase();
   const chama = db
     .prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE code = ?')
-    .get(code) as ChamaRecord | undefined;
+    .get(code) as unknown as ChamaRecord | undefined;
 
   if (!chama) {
     res.status(404).json({ error: `Chama with code "${code}" was not found.` });
     return;
   }
 
+  const trimmedName = parsed.data.full_name.trim();
+  const trimmedPhone = parsed.data.phone.trim();
   const email = parsed.data.email.trim().toLowerCase();
-  const existingUser = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email) as { id: number } | undefined;
+  const existingUser = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email) as unknown as
+    | { id: number }
+    | undefined;
   const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
 
   db.exec('BEGIN');
@@ -146,7 +156,7 @@ authRouter.post('/register', (req: Request, res: Response) => {
           `INSERT INTO users (chama_id, full_name, email, phone, password_hash, role, member_balance, status)
            VALUES (?, ?, ?, ?, ?, 'MEMBER', 0, 'ACTIVE')`
         )
-        .run(chama.id, parsed.data.full_name.trim(), email, parsed.data.phone.trim(), passwordHash);
+        .run(chama.id, trimmedName, email, trimmedPhone, passwordHash);
 
       userId = Number(result.lastInsertRowid);
 
@@ -158,16 +168,22 @@ authRouter.post('/register', (req: Request, res: Response) => {
 
     db.exec('COMMIT');
 
-    const token = signToken({ userId, chamaId: chama.id, role: 'MEMBER' });
+    const token = signToken({
+      userId,
+      chamaId: chama.id,
+      role: 'MEMBER',
+      fullName: trimmedName,
+      email,
+    });
 
     res.status(201).json({
       token,
       user: {
         id: userId,
         chama_id: chama.id,
-        full_name: parsed.data.full_name.trim(),
+        full_name: trimmedName,
         email,
-        phone: parsed.data.phone.trim(),
+        phone: trimmedPhone,
         role: 'MEMBER',
         member_balance: 0,
         status: 'ACTIVE',
@@ -185,7 +201,7 @@ authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) =>
 
   const user = db
     .prepare('SELECT id, full_name, email, phone, status FROM users WHERE id = ?')
-    .get(userId) as
+    .get(userId) as unknown as
     | { id: number; full_name: string; email: string; phone: string; status: 'ACTIVE' | 'SUSPENDED' }
     | undefined;
 
@@ -196,11 +212,13 @@ authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) =>
 
   const membership = db
     .prepare('SELECT role, member_balance, status FROM chama_memberships WHERE user_id = ? AND chama_id = ?')
-    .get(userId, chamaId) as { role: 'CHAIR' | 'TREASURER' | 'MEMBER'; member_balance: number; status: 'ACTIVE' | 'SUSPENDED' } | undefined;
+    .get(userId, chamaId) as unknown as
+    | { role: 'CHAIR' | 'TREASURER' | 'MEMBER'; member_balance: number; status: 'ACTIVE' | 'SUSPENDED' }
+    | undefined;
 
   const chama = db
     .prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE id = ?')
-    .get(chamaId) as ChamaRecord;
+    .get(chamaId) as unknown as ChamaRecord;
 
   res.json({
     user: {

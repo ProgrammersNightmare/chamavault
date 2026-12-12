@@ -1,14 +1,13 @@
-import React from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthScreen } from './components/AuthScreen';
 import { TreasuryDashboard } from './components/TreasuryDashboard';
 
-function RootView() {
+function ChamaVaultShell() {
   const { user, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center text-sm font-semibold text-slate-700">
+      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center text-sm font-semibold text-slate-600">
         Loading ChamaVault Treasury...
       </div>
     );
@@ -17,10 +16,12 @@ function RootView() {
   return user ? <TreasuryDashboard /> : <AuthScreen />;
 }
 
-export default function App() {
+export function App() {
   return (
     <AuthProvider>
-      <RootView />
+      <ChamaVaultShell />
     </AuthProvider>
   );
 }
+
+export default App;

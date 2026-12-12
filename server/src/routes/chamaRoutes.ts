@@ -65,7 +65,7 @@ chamaRouter.post('/switch', requireAuth, (req: AuthenticatedRequest, res: Respon
        JOIN chamas c ON c.id = cm.chama_id
        WHERE cm.user_id = ? AND cm.chama_id = ?`
     )
-    .get(userId, targetChamaId) as
+    .get(userId, targetChamaId) as unknown as
     | {
         role: 'CHAIR' | 'TREASURER' | 'MEMBER';
         member_balance: number;
@@ -90,7 +90,7 @@ chamaRouter.post('/switch', requireAuth, (req: AuthenticatedRequest, res: Respon
 
   const userRow = db
     .prepare('SELECT id, full_name, email, phone FROM users WHERE id = ?')
-    .get(userId) as { id: number; full_name: string; email: string; phone: string };
+    .get(userId) as unknown as { id: number; full_name: string; email: string; phone: string };
 
   db.prepare('UPDATE users SET chama_id = ?, role = ?, member_balance = ?, status = ? WHERE id = ?').run(
     membership.chama_id,
@@ -104,6 +104,8 @@ chamaRouter.post('/switch', requireAuth, (req: AuthenticatedRequest, res: Respon
     userId: userRow.id,
     chamaId: membership.chama_id,
     role: membership.role,
+    fullName: userRow.full_name,
+    email: userRow.email,
   });
 
   res.json({
@@ -150,7 +152,7 @@ chamaRouter.post('/', requireAuth, (req: AuthenticatedRequest, res: Response) =>
 
   const userRow = db
     .prepare('SELECT id, full_name, email, phone FROM users WHERE id = ?')
-    .get(userId) as { id: number; full_name: string; email: string; phone: string };
+    .get(userId) as unknown as { id: number; full_name: string; email: string; phone: string };
 
   db.exec('BEGIN');
   try {
@@ -181,6 +183,8 @@ chamaRouter.post('/', requireAuth, (req: AuthenticatedRequest, res: Response) =>
       userId: userRow.id,
       chamaId: newChamaId,
       role: 'CHAIR',
+      fullName: userRow.full_name,
+      email: userRow.email,
     });
 
     res.status(201).json({
