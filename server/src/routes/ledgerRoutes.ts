@@ -59,7 +59,7 @@ ledgerRouter.get('/summary', requireAuth, (req: AuthenticatedRequest, res: Respo
   };
 
   const memberCountRow = db
-    .prepare(`SELECT COUNT(*) AS member_count FROM users WHERE chama_id = ? AND status = 'ACTIVE'`)
+    .prepare(`SELECT COUNT(*) AS member_count FROM chama_memberships WHERE chama_id = ? AND status = 'ACTIVE'`)
     .get(chamaId) as { member_count: number };
 
   const chama = db
@@ -130,7 +130,9 @@ ledgerRouter.post('/entries', requireAuth, requireRole('TREASURER', 'CHAIR'), (r
   const direction = inferDirection(entry_type);
 
   if (member_id) {
-    const member = db.prepare('SELECT id FROM users WHERE id = ? AND chama_id = ?').get(member_id, chamaId);
+    const member = db
+      .prepare('SELECT user_id FROM chama_memberships WHERE user_id = ? AND chama_id = ?')
+      .get(member_id, chamaId);
     if (!member) {
       res.status(404).json({ error: 'Target member does not belong to this Chama.' });
       return;
@@ -155,7 +157,9 @@ ledgerRouter.post('/entries', requireAuth, requireRole('TREASURER', 'CHAIR'), (r
     }
 
     if (entry_type === 'CONTRIBUTION' && member_id) {
-      db.prepare('UPDATE users SET member_balance = member_balance + ? WHERE id = ? AND chama_id = ?').run(amount, member_id, chamaId);
+      db.prepare(
+        'UPDATE chama_memberships SET member_balance = member_balance + ? WHERE user_id = ? AND chama_id = ?'
+      ).run(amount, member_id, chamaId);
     }
 
     let linkedLoanId: number | null = null;

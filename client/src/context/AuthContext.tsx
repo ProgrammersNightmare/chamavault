@@ -7,7 +7,14 @@ interface AuthContextValue {
   chama: ChamaInfo | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (payload: { full_name: string; email: string; phone: string; password: string }) => Promise<void>;
+  register: (payload: {
+    full_name: string;
+    email: string;
+    phone: string;
+    password: string;
+    chama_code?: string;
+  }) => Promise<void>;
+  applySession: (token: string, user: UserProfile, chama: ChamaInfo) => void;
   logout: () => void;
   refreshProfile: () => Promise<void>;
 }
@@ -19,6 +26,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [chama, setChama] = useState<ChamaInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
+  const applySession = useCallback((token: string, nextUser: UserProfile, nextChama: ChamaInfo) => {
+    setStoredToken(token);
+    setUser(nextUser);
+    setChama(nextChama);
+  }, []);
+
   const refreshProfile = useCallback(async () => {
     const token = getStoredToken();
     if (!token) {
@@ -29,9 +42,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const data = await authApi.me();
-      setUser(data.user);
-      setChama(data.chama);
+      const me = await authApi.me();
+      setUser(me.user);
+      setChama(me.chama);
     } catch {
       setStoredToken(null);
       setUser(null);
@@ -45,28 +58,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshProfile();
   }, [refreshProfile]);
 
-  const login = async (email: string, password: string) => {
-    const data = await authApi.login(email, password);
-    setStoredToken(data.token);
-    setUser(data.user);
-    setChama(data.chama);
-  };
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const res = await authApi.login(email, password);
+      applySession(res.token, res.user, res.chama);
+    },
+    [applySession]
+  );
 
-  const register = async (payload: { full_name: string; email: string; phone: string; password: string }) => {
-    const data = await authApi.register(payload);
-    setStoredToken(data.token);
-    setUser(data.user);
-    setChama(data.chama);
-  };
+  const register = useCallback(
+    async (payload: {
+      full_name: string;
+      email: string;
+      phone: string;
+      password: string;
+      chama_code?: string;
+    }) => {
+      const res = await authApi.register(payload);
+      applySession(res.token, res.user, res.chama);
+    },
+    [applySession]
+  );
 
-  const logout = () => {
+  const logout = useCallback(() => {
     setStoredToken(null);
     setUser(null);
     setChama(null);
-  };
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ user, chama, loading, login, register, logout, refreshProfile }}>
+    <AuthContext.Provider
+      value={{ user, chama, loading, login, register, applySession, logout, refreshProfile }}
+    >
       {children}
     </AuthContext.Provider>
   );

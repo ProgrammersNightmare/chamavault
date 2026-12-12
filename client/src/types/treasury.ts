@@ -8,6 +8,12 @@ export interface ChamaInfo {
   interest_rate_percent: number;
 }
 
+export interface ChamaWorkspace extends ChamaInfo {
+  role: UserRole;
+  member_balance: number;
+  status: 'ACTIVE' | 'SUSPENDED';
+}
+
 export interface UserProfile {
   id: number;
   chama_id: number;

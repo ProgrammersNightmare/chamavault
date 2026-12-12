@@ -2,24 +2,24 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db } from '../db/database.js';
-import { signToken, requireAuth, AuthenticatedRequest } from '../middleware/auth.js';
+import { requireAuth, signToken, AuthenticatedRequest } from '../middleware/auth.js';
 
 export const authRouter = Router();
 
 const loginSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(6),
+  password: z.string().min(1),
 });
 
-const registerMemberSchema = z.object({
-  full_name: z.string().min(2).max(120),
+const registerSchema = z.object({
+  full_name: z.string().min(2).max(100),
   email: z.string().email(),
-  phone: z.string().min(7).max(25),
-  password: z.string().min(8).max(128),
-  role: z.enum(['CHAIR', 'TREASURER', 'MEMBER']).optional().default('MEMBER'),
+  phone: z.string().min(6).max(25),
+  password: z.string().min(8).max(100),
+  chama_code: z.string().min(2).max(20).optional().default('MRL-01'),
 });
 
-interface UserRow {
+interface UserRecord {
   id: number;
   chama_id: number;
   full_name: string;
@@ -29,136 +29,190 @@ interface UserRow {
   role: 'CHAIR' | 'TREASURER' | 'MEMBER';
   member_balance: number;
   status: 'ACTIVE' | 'SUSPENDED';
-  created_at: string;
+}
+
+interface ChamaRecord {
+  id: number;
+  name: string;
+  code: string;
+  contribution_amount: number;
+  interest_rate_percent: number;
 }
 
 authRouter.post('/login', (req: Request, res: Response) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Valid email and password are required.', details: parsed.error.flatten() });
+    res.status(400).json({ error: 'Valid email and password are required.' });
     return;
   }
 
-  const normalizedEmail = parsed.data.email.trim().toLowerCase();
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(normalizedEmail) as UserRow | undefined;
+  const email = parsed.data.email.trim().toLowerCase();
+  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(email) as UserRecord | undefined;
 
-  if (!user) {
+  if (!user || !bcrypt.compareSync(parsed.data.password, user.password_hash)) {
     res.status(401).json({ error: 'Invalid credentials.' });
     return;
   }
 
-  if (user.status !== 'ACTIVE') {
-    res.status(403).json({ error: 'Account is suspended. Contact Chama leadership.' });
+  const membership = db
+    .prepare('SELECT chama_id, role, member_balance, status FROM chama_memberships WHERE user_id = ? AND chama_id = ?')
+    .get(user.id, user.chama_id) as
+    | { chama_id: number; role: 'CHAIR' | 'TREASURER' | 'MEMBER'; member_balance: number; status: 'ACTIVE' | 'SUSPENDED' }
+    | undefined;
+
+  const activeChamaId = membership?.chama_id ?? user.chama_id;
+  const activeRole = membership?.role ?? user.role;
+  const activeBalance = membership?.member_balance ?? user.member_balance;
+  const activeStatus = membership?.status ?? user.status;
+
+  if (activeStatus !== 'ACTIVE') {
+    res.status(403).json({ error: 'Member account is suspended.' });
     return;
   }
 
-  const passwordValid = bcrypt.compareSync(parsed.data.password, user.password_hash);
-  if (!passwordValid) {
-    res.status(401).json({ error: 'Invalid credentials.' });
-    return;
-  }
+  const chama = db
+    .prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE id = ?')
+    .get(activeChamaId) as ChamaRecord;
 
-  const chama = db.prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE id = ?').get(user.chama_id);
-
-  const token = signToken({
-    userId: user.id,
-    chamaId: user.chama_id,
-    role: user.role,
-    fullName: user.full_name,
-    email: user.email,
-  });
+  const token = signToken({ userId: user.id, chamaId: activeChamaId, role: activeRole });
 
   res.json({
     token,
     user: {
       id: user.id,
-      chama_id: user.chama_id,
+      chama_id: activeChamaId,
       full_name: user.full_name,
       email: user.email,
       phone: user.phone,
-      role: user.role,
-      member_balance: user.member_balance,
-      status: user.status,
+      role: activeRole,
+      member_balance: activeBalance,
+      status: activeStatus,
     },
     chama,
   });
 });
 
 authRouter.post('/register', (req: Request, res: Response) => {
-  const parsed = registerMemberSchema.safeParse(req.body);
+  const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid registration details.', details: parsed.error.flatten() });
     return;
   }
 
-  const normalizedEmail = parsed.data.email.trim().toLowerCase();
-  const existing = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(normalizedEmail) as { id: number } | undefined;
-  if (existing) {
-    res.status(409).json({ error: 'An account with that email already exists.' });
+  const code = parsed.data.chama_code.trim().toUpperCase();
+  const chama = db
+    .prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE code = ?')
+    .get(code) as ChamaRecord | undefined;
+
+  if (!chama) {
+    res.status(404).json({ error: `Chama with code "${code}" was not found.` });
     return;
   }
 
-  const defaultChama = db.prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas ORDER BY id ASC LIMIT 1').get() as
-    | { id: number; name: string; code: string; contribution_amount: number; interest_rate_percent: number }
-    | undefined;
-
-  if (!defaultChama) {
-    res.status(500).json({ error: 'No Chama organization configured.' });
-    return;
-  }
-
+  const email = parsed.data.email.trim().toLowerCase();
+  const existingUser = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(email) as { id: number } | undefined;
   const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
-  const insertResult = db
-    .prepare(
-      `INSERT INTO users (chama_id, full_name, email, phone, password_hash, role, member_balance, status)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 'ACTIVE')`
-    )
-    .run(
-      defaultChama.id,
-      parsed.data.full_name.trim(),
-      normalizedEmail,
-      parsed.data.phone.trim(),
-      passwordHash,
-      parsed.data.role
-    );
 
-  const newUserId = Number(insertResult.lastInsertRowid);
-  const token = signToken({
-    userId: newUserId,
-    chamaId: defaultChama.id,
-    role: parsed.data.role,
-    fullName: parsed.data.full_name.trim(),
-    email: normalizedEmail,
-  });
+  db.exec('BEGIN');
+  try {
+    let userId: number;
 
-  res.status(201).json({
-    token,
-    user: {
-      id: newUserId,
-      chama_id: defaultChama.id,
-      full_name: parsed.data.full_name.trim(),
-      email: normalizedEmail,
-      phone: parsed.data.phone.trim(),
-      role: parsed.data.role,
-      member_balance: 0,
-      status: 'ACTIVE',
-    },
-    chama: defaultChama,
-  });
+    if (existingUser) {
+      userId = existingUser.id;
+      const existingMembership = db
+        .prepare('SELECT id FROM chama_memberships WHERE user_id = ? AND chama_id = ?')
+        .get(userId, chama.id);
+
+      if (existingMembership) {
+        db.exec('ROLLBACK');
+        res.status(409).json({ error: 'You are already a member of this Chama workspace.' });
+        return;
+      }
+
+      db.prepare(
+        `INSERT INTO chama_memberships (user_id, chama_id, role, member_balance, status)
+         VALUES (?, ?, 'MEMBER', 0, 'ACTIVE')`
+      ).run(userId, chama.id);
+
+      db.prepare('UPDATE users SET chama_id = ?, role = ?, member_balance = 0, status = ? WHERE id = ?').run(
+        chama.id,
+        'MEMBER',
+        'ACTIVE',
+        userId
+      );
+    } else {
+      const result = db
+        .prepare(
+          `INSERT INTO users (chama_id, full_name, email, phone, password_hash, role, member_balance, status)
+           VALUES (?, ?, ?, ?, ?, 'MEMBER', 0, 'ACTIVE')`
+        )
+        .run(chama.id, parsed.data.full_name.trim(), email, parsed.data.phone.trim(), passwordHash);
+
+      userId = Number(result.lastInsertRowid);
+
+      db.prepare(
+        `INSERT INTO chama_memberships (user_id, chama_id, role, member_balance, status)
+         VALUES (?, ?, 'MEMBER', 0, 'ACTIVE')`
+      ).run(userId, chama.id);
+    }
+
+    db.exec('COMMIT');
+
+    const token = signToken({ userId, chamaId: chama.id, role: 'MEMBER' });
+
+    res.status(201).json({
+      token,
+      user: {
+        id: userId,
+        chama_id: chama.id,
+        full_name: parsed.data.full_name.trim(),
+        email,
+        phone: parsed.data.phone.trim(),
+        role: 'MEMBER',
+        member_balance: 0,
+        status: 'ACTIVE',
+      },
+      chama,
+    });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 });
 
 authRouter.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const authUser = req.user!;
+  const { userId, chamaId } = req.user!;
+
   const user = db
-    .prepare('SELECT id, chama_id, full_name, email, phone, role, member_balance, status, created_at FROM users WHERE id = ?')
-    .get(authUser.userId);
+    .prepare('SELECT id, full_name, email, phone, status FROM users WHERE id = ?')
+    .get(userId) as
+    | { id: number; full_name: string; email: string; phone: string; status: 'ACTIVE' | 'SUSPENDED' }
+    | undefined;
 
   if (!user) {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
 
-  const chama = db.prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE id = ?').get(authUser.chamaId);
+  const membership = db
+    .prepare('SELECT role, member_balance, status FROM chama_memberships WHERE user_id = ? AND chama_id = ?')
+    .get(userId, chamaId) as { role: 'CHAIR' | 'TREASURER' | 'MEMBER'; member_balance: number; status: 'ACTIVE' | 'SUSPENDED' } | undefined;
 
-  res.json({ user, chama });
+  const chama = db
+    .prepare('SELECT id, name, code, contribution_amount, interest_rate_percent FROM chamas WHERE id = ?')
+    .get(chamaId) as ChamaRecord;
+
+  res.json({
+    user: {
+      id: user.id,
+      chama_id: chamaId,
+      full_name: user.full_name,
+      email: user.email,
+      phone: user.phone,
+      role: membership?.role ?? 'MEMBER',
+      member_balance: membership?.member_balance ?? 0,
+      status: membership?.status ?? user.status,
+    },
+    chama,
+  });
 });

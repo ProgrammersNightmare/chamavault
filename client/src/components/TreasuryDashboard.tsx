@@ -14,10 +14,12 @@ import {
   Download,
   UserPlus,
   Receipt,
+  FolderPlus,
 } from 'lucide-react';
 import { treasuryApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type {
+  ChamaWorkspace,
   LedgerEntry,
   LedgerEntryType,
   LoanRecord,
@@ -32,14 +34,23 @@ function formatKes(amount: number): string {
 }
 
 export function TreasuryDashboard() {
-  const { user, chama, logout, refreshProfile } = useAuth();
+  const { user, chama, applySession, logout, refreshProfile } = useAuth();
+  const [workspaces, setWorkspaces] = useState<ChamaWorkspace[]>([]);
   const [summary, setSummary] = useState<TreasurySummary | null>(null);
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [loans, setLoans] = useState<LoanRecord[]>([]);
   const [members, setMembers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [switchingWorkspace, setSwitchingWorkspace] = useState<boolean>(false);
+  const [showCreateWorkspace, setShowCreateWorkspace] = useState<boolean>(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [selectedLoanIdForHistory, setSelectedLoanIdForHistory] = useState<number | null>(null);
+
+  const [newWsName, setNewWsName] = useState<string>('');
+  const [newWsCode, setNewWsCode] = useState<string>('');
+  const [newWsContribution, setNewWsContribution] = useState<string>('5000');
+  const [newWsRate, setNewWsRate] = useState<string>('10');
+  const [creatingWorkspace, setCreatingWorkspace] = useState<boolean>(false);
 
   const [entryTypeFilter, setEntryTypeFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -70,12 +81,14 @@ export function TreasuryDashboard() {
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const [summaryRes, entriesRes, loansRes, membersRes] = await Promise.all([
+      const [workspacesRes, summaryRes, entriesRes, loansRes, membersRes] = await Promise.all([
+        treasuryApi.getWorkspaces(),
         treasuryApi.getSummary(),
         treasuryApi.getEntries({ entry_type: entryTypeFilter, search: searchQuery }),
         treasuryApi.getLoans(),
         treasuryApi.getMembers(),
       ]);
+      setWorkspaces(workspacesRes.workspaces);
       setSummary(summaryRes);
       setEntries(entriesRes.entries);
       setLoans(loansRes.loans);
@@ -93,6 +106,57 @@ export function TreasuryDashboard() {
   useEffect(() => {
     void loadDashboardData();
   }, [loadDashboardData]);
+
+  const handleSwitchWorkspace = async (nextChamaId: number) => {
+    if (!nextChamaId || nextChamaId === chama?.id) return;
+    setBanner(null);
+    setSwitchingWorkspace(true);
+    try {
+      const session = await treasuryApi.switchWorkspace(nextChamaId);
+      applySession(session.token, session.user, session.chama);
+      setSelectedLoanIdForHistory(null);
+      setSelectedLoanId('');
+      setBanner({ type: 'success', text: `Switched active workspace to ${session.chama.name} (${session.chama.code}).` });
+      await loadDashboardData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to switch Chama workspace.',
+      });
+    } finally {
+      setSwitchingWorkspace(false);
+    }
+  };
+
+  const handleCreateWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setCreatingWorkspace(true);
+    try {
+      const res = await treasuryApi.createWorkspace({
+        name: newWsName.trim(),
+        code: newWsCode.trim().toUpperCase(),
+        contribution_amount: Number(newWsContribution),
+        interest_rate_percent: Number(newWsRate),
+      });
+      applySession(res.token, res.user, res.chama);
+      setNewWsName('');
+      setNewWsCode('');
+      setNewWsContribution('5000');
+      setNewWsRate('10');
+      setShowCreateWorkspace(false);
+      setSelectedLoanIdForHistory(null);
+      setBanner({ type: 'success', text: `Created and switched to ${res.chama.name} (${res.chama.code}).` });
+      await loadDashboardData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to create Chama workspace.',
+      });
+    } finally {
+      setCreatingWorkspace(false);
+    }
+  };
 
   const approvedLoans = useMemo(() => loans.filter((l) => l.status === 'APPROVED'), [loans]);
   const activeMembers = useMemo(() => members.filter((m) => m.status === 'ACTIVE'), [members]);
@@ -253,7 +317,7 @@ export function TreasuryDashboard() {
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900">
       <header className="bg-white border-b border-slate-300">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-16 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded bg-[#1E293B] text-white flex items-center justify-center shrink-0">
               <Landmark className="w-5 h-5" />
@@ -268,13 +332,38 @@ export function TreasuryDashboard() {
                 </span>
               </div>
               <p className="text-xs text-slate-600 truncate">
-                {user?.full_name} · <span className="font-semibold text-[#0B6B3A]">{user?.role}</span> · My Contributions:{' '}
+                {user?.full_name} · <span className="font-semibold text-[#C2410C]">{user?.role}</span> · My Contributions:{' '}
                 <span className="font-semibold tabular-nums">{formatKes(user?.member_balance ?? 0)}</span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {workspaces.length > 0 && (
+              <select
+                aria-label="Active Chama Workspace"
+                disabled={switchingWorkspace}
+                value={chama?.id ?? ''}
+                onChange={(e) => void handleSwitchWorkspace(Number(e.target.value))}
+                className="px-2.5 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.code} — {ws.name} ({ws.role})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowCreateWorkspace((prev) => !prev)}
+              className="px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 flex items-center gap-1.5"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-[#C2410C]" />
+              <span>New Chama</span>
+            </button>
+
             <button
               type="button"
               onClick={() => void loadDashboardData()}
@@ -283,6 +372,7 @@ export function TreasuryDashboard() {
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Sync</span>
             </button>
+
             <button
               type="button"
               onClick={logout}
@@ -296,11 +386,72 @@ export function TreasuryDashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {showCreateWorkspace && (
+          <section className="bg-white border border-slate-300 rounded-md p-5 space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+              <h2 className="text-sm font-bold text-slate-900">Launch New Chama Workspace</h2>
+              <button
+                type="button"
+                onClick={() => setShowCreateWorkspace(false)}
+                className="text-xs font-semibold text-slate-600 underline"
+              >
+                Cancel
+              </button>
+            </div>
+            <form onSubmit={handleCreateWorkspace} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <input
+                type="text"
+                required
+                value={newWsName}
+                onChange={(e) => setNewWsName(e.target.value)}
+                placeholder="Chama Name (e.g. Maua Farmers Sacco)"
+                className="px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
+              />
+              <input
+                type="text"
+                required
+                value={newWsCode}
+                onChange={(e) => setNewWsCode(e.target.value)}
+                placeholder="Code (e.g. MUA-03)"
+                className="px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 uppercase focus:outline-none focus:border-[#C2410C]"
+              />
+              <input
+                type="number"
+                min={100}
+                step={100}
+                required
+                value={newWsContribution}
+                onChange={(e) => setNewWsContribution(e.target.value)}
+                placeholder="Contribution (KES)"
+                className="px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 tabular-nums focus:outline-none focus:border-[#C2410C]"
+              />
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={0.5}
+                required
+                value={newWsRate}
+                onChange={(e) => setNewWsRate(e.target.value)}
+                placeholder="Loan Interest (%)"
+                className="px-3 py-2 text-xs border border-slate-300 rounded bg-white text-slate-900 tabular-nums focus:outline-none focus:border-[#C2410C]"
+              />
+              <button
+                type="submit"
+                disabled={creatingWorkspace}
+                className="px-4 py-2 rounded bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 text-white text-xs font-semibold"
+              >
+                {creatingWorkspace ? 'Creating...' : 'Create & Switch'}
+              </button>
+            </form>
+          </section>
+        )}
+
         {banner && (
           <div
             className={`p-3.5 rounded border text-xs font-semibold flex items-center justify-between ${
               banner.type === 'success'
-                ? 'bg-[#ecfdf3] border-[#0B6B3A] text-[#08522c]'
+                ? 'bg-[#fff7ed] border-[#C2410C] text-[#9a3412]'
                 : 'bg-red-50 border-red-300 text-red-800'
             }`}
           >
@@ -315,7 +466,7 @@ export function TreasuryDashboard() {
           <div className="bg-white border border-slate-300 rounded-md p-4">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
               <span>Net Treasury Cash</span>
-              <Wallet className="w-4 h-4 text-[#0B6B3A]" />
+              <Wallet className="w-4 h-4 text-[#C2410C]" />
             </div>
             <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
               {formatKes(summary?.net_treasury_cash ?? 0)}
@@ -368,7 +519,7 @@ export function TreasuryDashboard() {
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white border border-slate-300 rounded-md p-5">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
-              <PlusCircle className="w-4 h-4 text-[#0B6B3A]" />
+              <PlusCircle className="w-4 h-4 text-[#C2410C]" />
               <h2 className="text-sm font-bold text-slate-900">Record Treasury Ledger Entry</h2>
             </div>
 
@@ -380,7 +531,7 @@ export function TreasuryDashboard() {
                     <select
                       value={entryType}
                       onChange={(e) => setEntryType(e.target.value as LedgerEntryType)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                     >
                       <option value="CONTRIBUTION">Contribution (Inflow)</option>
                       <option value="LOAN_REPAYMENT">Loan Repayment (Inflow)</option>
@@ -395,7 +546,7 @@ export function TreasuryDashboard() {
                     <select
                       value={selectedMemberId}
                       onChange={(e) => setSelectedMemberId(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                     >
                       <option value="">-- Chama General / None --</option>
                       {members.map((m) => (
@@ -414,7 +565,7 @@ export function TreasuryDashboard() {
                       required
                       value={selectedLoanId}
                       onChange={(e) => setSelectedLoanId(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                     >
                       <option value="">Select loan to credit repayment...</option>
                       {approvedLoans.map((ln) => {
@@ -440,7 +591,7 @@ export function TreasuryDashboard() {
                       value={entryAmount}
                       onChange={(e) => setEntryAmount(e.target.value)}
                       placeholder="5000"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 tabular-nums focus:outline-none focus:border-[#0B6B3A]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 tabular-nums focus:outline-none focus:border-[#C2410C]"
                     />
                   </div>
                   <div>
@@ -451,7 +602,7 @@ export function TreasuryDashboard() {
                       value={referenceCode}
                       onChange={(e) => setReferenceCode(e.target.value)}
                       placeholder="MPESA-TK92817L"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 uppercase focus:outline-none focus:border-[#0B6B3A]"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 uppercase focus:outline-none focus:border-[#C2410C]"
                     />
                   </div>
                 </div>
@@ -463,14 +614,14 @@ export function TreasuryDashboard() {
                     value={entryNotes}
                     onChange={(e) => setEntryNotes(e.target.value)}
                     placeholder="December monthly contribution"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={postingEntry}
-                  className="w-full py-2 px-4 rounded bg-[#0B6B3A] hover:bg-[#08522c] disabled:opacity-60 text-white text-sm font-semibold"
+                  className="w-full py-2 px-4 rounded bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 text-white text-sm font-semibold"
                 >
                   {postingEntry ? 'Posting Entry...' : 'Commit Entry to Ledger'}
                 </button>
@@ -489,7 +640,7 @@ export function TreasuryDashboard() {
 
           <div className="bg-white border border-slate-300 rounded-md p-5">
             <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
-              <HandCoins className="w-4 h-4 text-[#0B6B3A]" />
+              <HandCoins className="w-4 h-4 text-[#C2410C]" />
               <h2 className="text-sm font-bold text-slate-900">Request a Chama Loan</h2>
             </div>
 
@@ -500,7 +651,7 @@ export function TreasuryDashboard() {
                   <select
                     value={loanApplicantId}
                     onChange={(e) => setLoanApplicantId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                   >
                     <option value="">Myself ({user?.full_name})</option>
                     {activeMembers.map((m) => (
@@ -522,7 +673,7 @@ export function TreasuryDashboard() {
                   value={loanPrincipal}
                   onChange={(e) => setLoanPrincipal(e.target.value)}
                   placeholder="10000"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 tabular-nums focus:outline-none focus:border-[#0B6B3A]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 tabular-nums focus:outline-none focus:border-[#C2410C]"
                 />
               </div>
 
@@ -534,7 +685,7 @@ export function TreasuryDashboard() {
                   value={loanPurpose}
                   onChange={(e) => setLoanPurpose(e.target.value)}
                   placeholder="School fees or farm input restock"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                 />
               </div>
 
@@ -543,14 +694,14 @@ export function TreasuryDashboard() {
                   Interest ({rate}%): <strong className="text-slate-900">{formatKes(previewInterest)}</strong>
                 </span>
                 <span className="text-slate-600">
-                  Total Repayable: <strong className="text-[#0B6B3A]">{formatKes(previewTotal)}</strong>
+                  Total Repayable: <strong className="text-[#C2410C]">{formatKes(previewTotal)}</strong>
                 </span>
               </div>
 
               <button
                 type="submit"
                 disabled={submittingLoan}
-                className="w-full py-2 px-4 rounded bg-[#0B6B3A] hover:bg-[#08522c] disabled:opacity-60 text-white text-sm font-semibold"
+                className="w-full py-2 px-4 rounded bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 text-white text-sm font-semibold"
               >
                 {submittingLoan ? 'Submitting Request...' : 'Submit Loan Request'}
               </button>
@@ -585,13 +736,13 @@ export function TreasuryDashboard() {
                   const balance = Math.max(0, loan.total_repayable - loan.amount_repaid);
                   const isSelected = selectedLoanIdForHistory === loan.id;
                   return (
-                    <tr key={loan.id} className={isSelected ? 'bg-[#ecfdf3]/50' : 'hover:bg-slate-50'}>
+                    <tr key={loan.id} className={isSelected ? 'bg-[#fff7ed]' : 'hover:bg-slate-50'}>
                       <td className="py-2.5 px-3 font-semibold">#{loan.id}</td>
                       <td className="py-2.5 px-3 font-medium text-slate-900">{loan.member_name}</td>
                       <td className="py-2.5 px-3 text-slate-600">{loan.purpose}</td>
                       <td className="py-2.5 px-3 text-right">{formatKes(loan.principal_amount)}</td>
                       <td className="py-2.5 px-3 text-right">{formatKes(loan.total_repayable)}</td>
-                      <td className="py-2.5 px-3 text-right text-[#0B6B3A] font-semibold">
+                      <td className="py-2.5 px-3 text-right text-emerald-700 font-semibold">
                         {formatKes(loan.amount_repaid)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold">{formatKes(balance)}</td>
@@ -599,7 +750,7 @@ export function TreasuryDashboard() {
                         <span
                           className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold border ${
                             loan.status === 'APPROVED'
-                              ? 'bg-[#ecfdf3] border-[#0B6B3A] text-[#08522c]'
+                              ? 'bg-[#fff7ed] border-[#C2410C] text-[#9a3412]'
                               : loan.status === 'CLEARED'
                                 ? 'bg-slate-100 border-slate-400 text-slate-800'
                                 : loan.status === 'REJECTED'
@@ -616,7 +767,7 @@ export function TreasuryDashboard() {
                           onClick={() => setSelectedLoanIdForHistory(isSelected ? null : loan.id)}
                           className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold inline-flex items-center gap-1"
                         >
-                          <Receipt className="w-3 h-3 text-[#0B6B3A]" />
+                          <Receipt className="w-3 h-3 text-[#C2410C]" />
                           <span>{isSelected ? 'Hide' : 'Repayments'}</span>
                         </button>
                       </td>
@@ -627,7 +778,7 @@ export function TreasuryDashboard() {
                               <button
                                 type="button"
                                 onClick={() => void handleLoanDecision(loan.id, 'APPROVED')}
-                                className="px-2 py-1 rounded bg-[#0B6B3A] hover:bg-[#08522c] text-white font-semibold inline-flex items-center gap-1"
+                                className="px-2 py-1 rounded bg-[#C2410C] hover:bg-[#9A3412] text-white font-semibold inline-flex items-center gap-1"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Approve</span>
@@ -704,7 +855,7 @@ export function TreasuryDashboard() {
                             <td className="py-2 px-3 font-mono font-semibold">{rp.reference_code}</td>
                             <td className="py-2 px-3 text-slate-600">{rp.notes || '—'}</td>
                             <td className="py-2 px-3 text-slate-600">{rp.recorded_by_name || 'System'}</td>
-                            <td className="py-2 px-3 text-right font-bold text-[#0B6B3A]">
+                            <td className="py-2 px-3 text-right font-bold text-emerald-700">
                               +{formatKes(rp.amount)}
                             </td>
                           </tr>
@@ -732,14 +883,14 @@ export function TreasuryDashboard() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search ref, member, note..."
-                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                 />
               </div>
 
               <select
                 value={entryTypeFilter}
                 onChange={(e) => setEntryTypeFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 font-medium focus:outline-none focus:border-[#0B6B3A]"
+                className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 font-medium focus:outline-none focus:border-[#C2410C]"
               >
                 <option value="ALL">All Types</option>
                 <option value="CONTRIBUTION">Contributions</option>
@@ -789,7 +940,7 @@ export function TreasuryDashboard() {
                       <td className="py-2.5 px-3 text-slate-600">{entry.recorded_by_name || 'System'}</td>
                       <td
                         className={`py-2.5 px-3 text-right font-bold ${
-                          isInflow ? 'text-[#0B6B3A]' : 'text-red-700'
+                          isInflow ? 'text-emerald-700' : 'text-red-700'
                         }`}
                       >
                         {isInflow ? '+' : '-'}
@@ -830,7 +981,7 @@ export function TreasuryDashboard() {
           {canManageTreasury && (
             <form onSubmit={handleCreateMember} className="p-4 rounded bg-slate-50 border border-slate-200 space-y-3">
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                <UserPlus className="w-4 h-4 text-[#0B6B3A]" />
+                <UserPlus className="w-4 h-4 text-[#C2410C]" />
                 <span>Enroll New Member</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -840,7 +991,7 @@ export function TreasuryDashboard() {
                   value={newMemberName}
                   onChange={(e) => setNewMemberName(e.target.value)}
                   placeholder="Full Name"
-                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                 />
                 <input
                   type="email"
@@ -848,7 +999,7 @@ export function TreasuryDashboard() {
                   value={newMemberEmail}
                   onChange={(e) => setNewMemberEmail(e.target.value)}
                   placeholder="member@chamavault.local"
-                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                 />
                 <input
                   type="text"
@@ -856,7 +1007,7 @@ export function TreasuryDashboard() {
                   value={newMemberPhone}
                   onChange={(e) => setNewMemberPhone(e.target.value)}
                   placeholder="+254712000199"
-                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                 />
                 <input
                   type="password"
@@ -865,12 +1016,12 @@ export function TreasuryDashboard() {
                   value={newMemberPassword}
                   onChange={(e) => setNewMemberPassword(e.target.value)}
                   placeholder="Password (min 8 chars)"
-                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#0B6B3A]"
+                  className="px-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:border-[#C2410C]"
                 />
                 <select
                   value={newMemberRole}
                   onChange={(e) => setNewMemberRole(e.target.value as UserRole)}
-                  className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 font-medium focus:outline-none focus:border-[#0B6B3A]"
+                  className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 font-medium focus:outline-none focus:border-[#C2410C]"
                 >
                   <option value="MEMBER">MEMBER</option>
                   <option value="TREASURER">TREASURER</option>
@@ -880,7 +1031,7 @@ export function TreasuryDashboard() {
               <button
                 type="submit"
                 disabled={creatingMember}
-                className="px-4 py-1.5 rounded bg-[#0B6B3A] hover:bg-[#08522c] disabled:opacity-60 text-white text-xs font-semibold"
+                className="px-4 py-1.5 rounded bg-[#C2410C] hover:bg-[#9A3412] disabled:opacity-60 text-white text-xs font-semibold"
               >
                 {creatingMember ? 'Enrolling...' : 'Add Member to Chama'}
               </button>
@@ -920,7 +1071,7 @@ export function TreasuryDashboard() {
                           className={`px-2.5 py-1 rounded border text-[11px] font-semibold disabled:opacity-40 ${
                             m.status === 'ACTIVE'
                               ? 'border-red-300 bg-red-50 hover:bg-red-100 text-red-800'
-                              : 'border-[#0B6B3A] bg-[#ecfdf3] hover:bg-emerald-100 text-[#08522c]'
+                              : 'border-[#C2410C] bg-[#fff7ed] hover:bg-orange-100 text-[#9a3412]'
                           }`}
                         >
                           {m.status === 'ACTIVE' ? 'Suspend' : 'Activate'}

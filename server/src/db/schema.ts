@@ -24,6 +24,17 @@ export function initializeSchema(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS chama_memberships (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      chama_id INTEGER NOT NULL REFERENCES chamas(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('CHAIR', 'TREASURER', 'MEMBER')),
+      member_balance INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'SUSPENDED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(user_id, chama_id)
+    );
+
     CREATE TABLE IF NOT EXISTS loans (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chama_id INTEGER NOT NULL REFERENCES chamas(id) ON DELETE CASCADE,
@@ -53,7 +64,12 @@ export function initializeSchema(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    INSERT OR IGNORE INTO chama_memberships (user_id, chama_id, role, member_balance, status)
+    SELECT id, chama_id, role, member_balance, status FROM users;
+
     CREATE INDEX IF NOT EXISTS idx_users_chama ON users(chama_id);
+    CREATE INDEX IF NOT EXISTS idx_memberships_user ON chama_memberships(user_id);
+    CREATE INDEX IF NOT EXISTS idx_memberships_chama ON chama_memberships(chama_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_chama_created ON ledger_entries(chama_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ledger_loan ON ledger_entries(loan_id);
     CREATE INDEX IF NOT EXISTS idx_loans_chama_status ON loans(chama_id, status);
