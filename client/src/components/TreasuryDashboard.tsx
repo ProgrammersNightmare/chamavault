@@ -1,0 +1,700 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Landmark,
+  LogOut,
+  PlusCircle,
+  CheckCircle2,
+  XCircle,
+  Search,
+  RefreshCw,
+  Users,
+  Wallet,
+  HandCoins,
+  BookOpen,
+} from 'lucide-react';
+import { treasuryApi } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { LedgerEntry, LedgerEntryType, LoanRecord, TreasurySummary, UserProfile } from '../types/treasury';
+
+function formatKes(amount: number): string {
+  return `KES ${amount.toLocaleString('en-KE')}`;
+}
+
+export function TreasuryDashboard() {
+  const { user, chama, logout, refreshProfile } = useAuth();
+  const [summary, setSummary] = useState<TreasurySummary | null>(null);
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [loans, setLoans] = useState<LoanRecord[]>([]);
+  const [members, setMembers] = useState<UserProfile[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Filters for ledger
+  const [entryTypeFilter, setEntryTypeFilter] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Ledger form state (TREASURER / CHAIR)
+  const [entryType, setEntryType] = useState<LedgerEntryType>('CONTRIBUTION');
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
+  const [selectedLoanId, setSelectedLoanId] = useState<string>('');
+  const [entryAmount, setEntryAmount] = useState<string>('');
+  const [referenceCode, setReferenceCode] = useState<string>('');
+  const [entryNotes, setEntryNotes] = useState<string>('');
+  const [postingEntry, setPostingEntry] = useState<boolean>(false);
+
+  // Loan request form state
+  const [loanPrincipal, setLoanPrincipal] = useState<string>('');
+  const [loanPurpose, setLoanPurpose] = useState<string>('');
+  const [loanApplicantId, setLoanApplicantId] = useState<string>('');
+  const [submittingLoan, setSubmittingLoan] = useState<boolean>(false);
+
+  const canManageTreasury = user?.role === 'TREASURER' || user?.role === 'CHAIR';
+
+  const loadDashboardData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [summaryRes, entriesRes, loansRes, membersRes] = await Promise.all([
+        treasuryApi.getSummary(),
+        treasuryApi.getEntries({ entry_type: entryTypeFilter, search: searchQuery }),
+        treasuryApi.getLoans(),
+        treasuryApi.getMembers(),
+      ]);
+      setSummary(summaryRes);
+      setEntries(entriesRes.entries);
+      setLoans(loansRes.loans);
+      setMembers(membersRes.members);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load treasury data.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [entryTypeFilter, searchQuery]);
+
+  useEffect(() => {
+    void loadDashboardData();
+  }, [loadDashboardData]);
+
+  const approvedLoans = useMemo(() => loans.filter((l) => l.status === 'APPROVED'), [loans]);
+
+  const handleCreateLedgerEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setPostingEntry(true);
+
+    try {
+      const numericAmount = Number(entryAmount);
+      if (!Number.isInteger(numericAmount) || numericAmount <= 0) {
+        throw new Error('Enter a valid whole-number amount in KES.');
+      }
+
+      await treasuryApi.createEntry({
+        member_id: selectedMemberId ? Number(selectedMemberId) : null,
+        entry_type: entryType,
+        amount: numericAmount,
+        reference_code: referenceCode.trim(),
+        notes: entryNotes.trim(),
+        loan_id: entryType === 'LOAN_REPAYMENT' && selectedLoanId ? Number(selectedLoanId) : undefined,
+      });
+
+      setEntryAmount('');
+      setReferenceCode('');
+      setEntryNotes('');
+      setSelectedLoanId('');
+      setBanner({ type: 'success', text: 'Ledger entry posted and balances updated.' });
+      await Promise.all([loadDashboardData(), refreshProfile()]);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to post ledger entry.',
+      });
+    } finally {
+      setPostingEntry(false);
+    }
+  };
+
+  const handleRequestLoan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setSubmittingLoan(true);
+
+    try {
+      const principal = Number(loanPrincipal);
+      if (!Number.isInteger(principal) || principal <= 0) {
+        throw new Error('Enter a valid loan principal amount in KES.');
+      }
+
+      await treasuryApi.requestLoan({
+        principal_amount: principal,
+        purpose: loanPurpose.trim(),
+        member_id: canManageTreasury && loanApplicantId ? Number(loanApplicantId) : undefined,
+      });
+
+      setLoanPrincipal('');
+      setLoanPurpose('');
+      setLoanApplicantId('');
+      setBanner({ type: 'success', text: 'Loan request submitted for leadership review.' });
+      await loadDashboardData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to submit loan request.',
+      });
+    } finally {
+      setSubmittingLoan(false);
+    }
+  };
+
+  const handleLoanDecision = async (loanId: number, decision: 'APPROVED' | 'REJECTED') => {
+    setBanner(null);
+    try {
+      await treasuryApi.decideLoan(loanId, { decision });
+      setBanner({
+        type: 'success',
+        text:
+          decision === 'APPROVED'
+            ? `Loan #${loanId} approved and principal disbursed to ledger.`
+            : `Loan #${loanId} marked as REJECTED.`,
+      });
+      await loadDashboardData();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not process loan decision.',
+      });
+    }
+  };
+
+  const rate = chama?.interest_rate_percent ?? summary?.chama?.interest_rate_percent ?? 10;
+  const previewPrincipal = Number(loanPrincipal) || 0;
+  const previewInterest = Math.round((previewPrincipal * rate) / 100);
+  const previewTotal = previewPrincipal + previewInterest;
+
+  return (
+    <div className="min-h-screen bg-[#f8fafc] text-slate-900">
+      {/* Top Bar */}
+      <header className="bg-white border-b border-slate-300">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded bg-[#0B6B3A] text-white flex items-center justify-center shrink-0">
+              <Landmark className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold text-slate-900 truncate">
+                  {chama?.name || 'ChamaVault Treasury'}
+                </h1>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-slate-700">
+                  {chama?.code || 'CHAMA'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 truncate">
+                {user?.full_name} · <span className="font-semibold text-[#0B6B3A]">{user?.role}</span> · My Contributions:{' '}
+                <span className="font-semibold tabular-nums">{formatKes(user?.member_balance ?? 0)}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadDashboardData()}
+              className="px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Sync</span>
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {banner && (
+          <div
+            className={`p-3.5 rounded border text-xs font-semibold flex items-center justify-between ${
+              banner.type === 'success'
+                ? 'bg-[#ecfdf3] border-[#0B6B3A] text-[#08522c]'
+                : 'bg-red-50 border-red-300 text-red-800'
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button type="button" onClick={() => setBanner(null)} className="underline ml-4">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* KPI Strip */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white border border-slate-300 rounded-md p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Net Treasury Cash</span>
+              <Wallet className="w-4 h-4 text-[#0B6B3A]" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+              {formatKes(summary?.net_treasury_cash ?? 0)}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              Contributions: {formatKes(summary?.total_contributions ?? 0)}
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-300 rounded-md p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Active Loan Receivables</span>
+              <HandCoins className="w-4 h-4 text-[#0B6B3A]" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+              {formatKes(summary?.active_loan_receivables ?? 0)}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              Repaid to date: {formatKes(summary?.total_repaid ?? 0)}
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-300 rounded-md p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Pending Loan Requests</span>
+              <BookOpen className="w-4 h-4 text-amber-700" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+              {summary?.pending_loans_count ?? 0}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              Interest rate: {rate}% flat
+            </p>
+          </div>
+
+          <div className="bg-white border border-slate-300 rounded-md p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Active Members</span>
+              <Users className="w-4 h-4 text-[#0B6B3A]" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
+              {summary?.member_count ?? 0}
+            </div>
+            <p className="mt-1 text-xs text-slate-500 tabular-nums">
+              Target contribution: {formatKes(chama?.contribution_amount ?? 5000)}
+            </p>
+          </div>
+        </section>
+
+        {/* Action Forms Row */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Post Ledger Entry (Treasurer / Chair) or Policy Notice (Member) */}
+          <div className="bg-white border border-slate-300 rounded-md p-5">
+            <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
+              <PlusCircle className="w-4 h-4 text-[#0B6B3A]" />
+              <h2 className="text-sm font-bold text-slate-900">Record Treasury Ledger Entry</h2>
+            </div>
+
+            {canManageTreasury ? (
+              <form onSubmit={handleCreateLedgerEntry} className="mt-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Entry Type</label>
+                    <select
+                      value={entryType}
+                      onChange={(e) => setEntryType(e.target.value as LedgerEntryType)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
+                    >
+                      <option value="CONTRIBUTION">Contribution (Inflow)</option>
+                      <option value="LOAN_REPAYMENT">Loan Repayment (Inflow)</option>
+                      <option value="PENALTY">Late Penalty (Inflow)</option>
+                      <option value="EXPENSE">Chama Expense (Outflow)</option>
+                      <option value="LOAN_DISBURSEMENT">Loan Disbursement (Outflow)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Member (Optional for Expense)</label>
+                    <select
+                      value={selectedMemberId}
+                      onChange={(e) => setSelectedMemberId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
+                    >
+                      <option value="">-- Chama General / None --</option>
+                      {members.map((m) => (
+                        <option key={m.id} value={String(m.id)}>
+                          {m.full_name} ({m.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {entryType === 'LOAN_REPAYMENT' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Active Approved Loan</label>
+                    <select
+                      required
+                      value={selectedLoanId}
+                      onChange={(e) => setSelectedLoanId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
+                    >
+                      <option value="">Select loan to credit repayment...</option>
+                      {approvedLoans.map((ln) => {
+                        const bal = ln.total_repayable - ln.amount_repaid;
+                        return (
+                          <option key={ln.id} value={String(ln.id)}>
+                            Loan #{ln.id} — {ln.member_name} (Balance: {formatKes(bal)})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Amount (KES)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      required
+                      value={entryAmount}
+                      onChange={(e) => setEntryAmount(e.target.value)}
+                      placeholder="5000"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Reference / M-Pesa Code</label>
+                    <input
+                      type="text"
+                      required
+                      value={referenceCode}
+                      onChange={(e) => setReferenceCode(e.target.value)}
+                      placeholder="MPESA-TK92817L"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 uppercase"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
+                  <input
+                    type="text"
+                    value={entryNotes}
+                    onChange={(e) => setEntryNotes(e.target.value)}
+                    placeholder="December monthly contribution"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={postingEntry}
+                  className="w-full py-2 px-4 rounded bg-[#0B6B3A] hover:bg-[#08522c] disabled:opacity-60 text-white text-sm font-semibold"
+                >
+                  {postingEntry ? 'Posting Entry...' : 'Commit Entry to Ledger'}
+                </button>
+              </form>
+            ) : (
+              <div className="mt-4 p-4 rounded bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-2">
+                <p className="font-semibold text-slate-900">Treasurer &amp; Chair Segregation of Duties</p>
+                <p>
+                  Only accounts with the <span className="font-semibold">TREASURER</span> or{' '}
+                  <span className="font-semibold">CHAIR</span> role can write directly to the treasury ledger. Your
+                  member account has full read transparency across contributions, disbursements, and loan balances.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Request Member Loan */}
+          <div className="bg-white border border-slate-300 rounded-md p-5">
+            <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
+              <HandCoins className="w-4 h-4 text-[#0B6B3A]" />
+              <h2 className="text-sm font-bold text-slate-900">Request a Chama Loan</h2>
+            </div>
+
+            <form onSubmit={handleRequestLoan} className="mt-4 space-y-3">
+              {canManageTreasury && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Applicant Member</label>
+                  <select
+                    value={loanApplicantId}
+                    onChange={(e) => setLoanApplicantId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
+                  >
+                    <option value="">Myself ({user?.full_name})</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={String(m.id)}>
+                        {m.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Principal Amount (KES)</label>
+                <input
+                  type="number"
+                  min={100}
+                  step={100}
+                  required
+                  value={loanPrincipal}
+                  onChange={(e) => setLoanPrincipal(e.target.value)}
+                  placeholder="10000"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900 tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Purpose</label>
+                <input
+                  type="text"
+                  required
+                  value={loanPurpose}
+                  onChange={(e) => setLoanPurpose(e.target.value)}
+                  placeholder="School fees or farm input restock"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded bg-white text-slate-900"
+                />
+              </div>
+
+              <div className="p-3 rounded bg-slate-50 border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-2 tabular-nums">
+                <span className="text-slate-600">
+                  Interest ({rate}%): <strong className="text-slate-900">{formatKes(previewInterest)}</strong>
+                </span>
+                <span className="text-slate-600">
+                  Total Repayable: <strong className="text-[#0B6B3A]">{formatKes(previewTotal)}</strong>
+                </span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingLoan}
+                className="w-full py-2 px-4 rounded bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold"
+              >
+                {submittingLoan ? 'Submitting Request...' : 'Submit Loan Request'}
+              </button>
+            </form>
+          </div>
+        </section>
+
+        {/* Loans Table */}
+        <section className="bg-white border border-slate-300 rounded-md p-5">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+            <h2 className="text-sm font-bold text-slate-900">Loan Facilities &amp; Approvals</h2>
+            <span className="text-xs text-slate-600 tabular-nums">{loans.length} records</span>
+          </div>
+
+          <div className="overflow-x-auto mt-3">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-300 bg-slate-50 text-slate-700 font-semibold">
+                  <th className="py-2.5 px-3">ID</th>
+                  <th className="py-2.5 px-3">Member</th>
+                  <th className="py-2.5 px-3">Purpose</th>
+                  <th className="py-2.5 px-3 text-right">Principal</th>
+                  <th className="py-2.5 px-3 text-right">Total Repayable</th>
+                  <th className="py-2.5 px-3 text-right">Repaid</th>
+                  <th className="py-2.5 px-3 text-right">Balance</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  {canManageTreasury && <th className="py-2.5 px-3 text-right">Decision</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 tabular-nums">
+                {loans.map((loan) => {
+                  const balance = Math.max(0, loan.total_repayable - loan.amount_repaid);
+                  return (
+                    <tr key={loan.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-semibold">#{loan.id}</td>
+                      <td className="py-2.5 px-3 font-medium text-slate-900">{loan.member_name}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{loan.purpose}</td>
+                      <td className="py-2.5 px-3 text-right">{formatKes(loan.principal_amount)}</td>
+                      <td className="py-2.5 px-3 text-right">{formatKes(loan.total_repayable)}</td>
+                      <td className="py-2.5 px-3 text-right text-[#0B6B3A] font-semibold">
+                        {formatKes(loan.amount_repaid)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold">{formatKes(balance)}</td>
+                      <td className="py-2.5 px-3">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold border ${
+                            loan.status === 'APPROVED'
+                              ? 'bg-[#ecfdf3] border-[#0B6B3A] text-[#08522c]'
+                              : loan.status === 'CLEARED'
+                                ? 'bg-slate-100 border-slate-400 text-slate-800'
+                                : loan.status === 'REJECTED'
+                                  ? 'bg-red-50 border-red-300 text-red-800'
+                                  : 'bg-amber-50 border-amber-300 text-amber-900'
+                          }`}
+                        >
+                          {loan.status}
+                        </span>
+                      </td>
+                      {canManageTreasury && (
+                        <td className="py-2.5 px-3 text-right">
+                          {loan.status === 'PENDING' ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleLoanDecision(loan.id, 'APPROVED')}
+                                className="px-2 py-1 rounded bg-[#0B6B3A] hover:bg-[#08522c] text-white font-semibold inline-flex items-center gap-1"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Approve</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleLoanDecision(loan.id, 'REJECTED')}
+                                className="px-2 py-1 rounded border border-red-300 bg-red-50 hover:bg-red-100 text-red-800 font-semibold inline-flex items-center gap-1"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+                {loans.length === 0 && (
+                  <tr>
+                    <td colSpan={canManageTreasury ? 9 : 8} className="py-6 text-center text-slate-500">
+                      No loan records found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Immutable Treasury Ledger Table */}
+        <section className="bg-white border border-slate-300 rounded-md p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+            <h2 className="text-sm font-bold text-slate-900">Treasury Ledger Entries</h2>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search ref, member, note..."
+                  className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900"
+                />
+              </div>
+
+              <select
+                value={entryTypeFilter}
+                onChange={(e) => setEntryTypeFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white text-slate-900 font-medium"
+              >
+                <option value="ALL">All Types</option>
+                <option value="CONTRIBUTION">Contributions</option>
+                <option value="LOAN_DISBURSEMENT">Disbursements</option>
+                <option value="LOAN_REPAYMENT">Repayments</option>
+                <option value="PENALTY">Penalties</option>
+                <option value="EXPENSE">Expenses</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto mt-3">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-300 bg-slate-50 text-slate-700 font-semibold">
+                  <th className="py-2.5 px-3">Ref Code</th>
+                  <th className="py-2.5 px-3">Type</th>
+                  <th className="py-2.5 px-3">Member</th>
+                  <th className="py-2.5 px-3">Notes</th>
+                  <th className="py-2.5 px-3">Recorded By</th>
+                  <th className="py-2.5 px-3 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 tabular-nums">
+                {entries.map((entry) => {
+                  const isInflow = entry.direction === 'INFLOW';
+                  return (
+                    <tr key={entry.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">{entry.reference_code}</td>
+                      <td className="py-2.5 px-3">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[11px] font-semibold text-slate-800">
+                          {entry.entry_type}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-800">{entry.member_name || 'Chama Pool'}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{entry.notes || '—'}</td>
+                      <td className="py-2.5 px-3 text-slate-600">{entry.recorded_by_name || 'System'}</td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-bold ${
+                          isInflow ? 'text-[#0B6B3A]' : 'text-red-700'
+                        }`}
+                      >
+                        {isInflow ? '+' : '-'}
+                        {formatKes(entry.amount)}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {entries.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                      No ledger entries match the current filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Members Directory */}
+        <section className="bg-white border border-slate-300 rounded-md p-5">
+          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+            <h2 className="text-sm font-bold text-slate-900">Chama Members &amp; Contribution Balances</h2>
+            <span className="text-xs text-slate-600 tabular-nums">{members.length} members</span>
+          </div>
+
+          <div className="overflow-x-auto mt-3">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-300 bg-slate-50 text-slate-700 font-semibold">
+                  <th className="py-2.5 px-3">Name</th>
+                  <th className="py-2.5 px-3">Role</th>
+                  <th className="py-2.5 px-3">Phone</th>
+                  <th className="py-2.5 px-3">Status</th>
+                  <th className="py-2.5 px-3 text-right">Cumulative Contributions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 tabular-nums">
+                {members.map((m) => (
+                  <tr key={m.id} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">{m.full_name}</td>
+                    <td className="py-2.5 px-3">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[11px] font-semibold">
+                        {m.role}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-600">{m.phone}</td>
+                    <td className="py-2.5 px-3 text-slate-700">{m.status}</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-slate-900">{formatKes(m.member_balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
