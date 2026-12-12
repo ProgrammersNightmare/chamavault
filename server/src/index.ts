@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { initializeSchema } from './db/schema.js';
 import { seedDatabase } from './db/seed.js';
 import { authRouter } from './routes/authRoutes.js';
+import { chamaRouter } from './routes/chamaRoutes.js';
 import { ledgerRouter } from './routes/ledgerRoutes.js';
 import { loanAndMemberRouter } from './routes/loanAndMemberRoutes.js';
 
@@ -32,6 +33,7 @@ export function createApp(): Express {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/chamas', chamaRouter);
   app.use('/api/ledger', ledgerRouter);
   app.use('/api', loanAndMemberRouter);
 
